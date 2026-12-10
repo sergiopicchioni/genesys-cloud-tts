@@ -1,0 +1,223 @@
+<!-- // ver 1.1 -->
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TTS Genesys Cloud - Google Cloud TTS</title>
+    <script>  document.write('<scr' + 'ipt src="./tts.js?v=' + Date.now() + '"></scr' + 'ipt>'); </script>
+    <link type="text/css" rel="stylesheet" href="./tts.css">
+</head>
+<body>
+    <div class="container">
+        <h1>🎙️ TTS per Genesys Cloud</h1>
+        <p class="subtitle">Genera file WAV 8kHz con Google Cloud Text-to-Speech API e caricali direttamente</p>
+        
+         <!-- Status -->
+        <div id="status" class="status"></div>
+        <!-- Tabs -->
+        <div class="tabs">
+            <button class="tab active" onclick="switchTab('gen', this)">📝 Genera WAV</button>
+            <button class="tab" onclick="switchTab('upload', this)">☁️ Upload Genesys</button>
+        </div>
+        
+        <!-- Tab: Generate WAV -->
+        <div id="tab-gen" class="tab-content active">
+        
+        <!-- API Key -->
+        <div class="form-group">
+            <label for="apiKey">
+                Google Cloud TTS API Key
+                <small style="font-weight: normal; color: #5f6368;">(salvata in localStorage)</small>
+            </label>
+            <div style="display: flex; gap: 8px;">
+                <input type="password" id="apiKey" placeholder="AIzaSy...">
+                <button class="btn-success" onclick="saveKey()">Salva</button>
+            </div>
+        </div>
+        
+        <!-- Text/SSML Input -->
+        <div class="form-group">
+            <label for="ssmlText">Testo / SSML</label>
+            <textarea id="ssmlText" placeholder="Benvenuto nel contact center...">Benvenuto nel nostro contact center Genesys Cloud.</textarea>
+            
+            <div class="ssml-helpers">
+                <button class="btn-secondary btn-small" onclick="insertSSML('wrap')">🔄 Toggle &lt;speak&gt;</button>
+                <button class="btn-secondary btn-small" onclick="insertSSML('break-500')">⏸️ Pausa 500ms</button>
+                <button class="btn-secondary btn-small" onclick="insertSSML('break-1s')">⏸️ Pausa 1s</button>
+                <button class="btn-secondary btn-small" onclick="insertSSML('emphasis')">💪 Enfasi</button>
+            </div>
+        </div>
+        
+        <!-- Language & Voice -->
+        <div class="row">
+            <div class="form-group">
+                <label for="language">Lingua</label>
+                <select id="language" onchange="updateVoices()">
+                    <option value="it-IT">🇮🇹 Italiano (IT)</option>
+                    <option value="en-US">🇺🇸 English (US)</option>
+                    <option value="en-GB">🇬🇧 English (UK)</option>
+                    <option value="es-ES">🇪🇸 Español (ES)</option>
+                    <option value="fr-FR">🇫🇷 Français (FR)</option>
+                    <option value="de-DE">🇩🇪 Deutsch (DE)</option>
+                </select>
+            </div>
+            
+            <div class="form-group">
+                <label for="voice">
+                    Voce
+                    <button class="btn-secondary btn-small" onclick="refreshVoices()" style="float: right;">🔄 Refresh</button>
+                </label>
+                <select id="voice">
+                    <option value="it-IT-Neural2-A">Neural2 A (Femminile)</option>
+                    <option value="it-IT-Neural2-C">Neural2 C (Maschile)</option>
+                    <option value="it-IT-Standard-A">Standard A (Femminile)</option>
+                    <option value="it-IT-Wavenet-A">Wavenet A (Femminile)</option>
+                </select>
+            </div>
+        </div>
+        
+        <!-- Audio Parameters -->
+        <div class="form-group">
+            <label>Velocità (Speaking Rate)</label>
+            <div class="slider-container">
+                <input type="range" id="speed" min="0.25" max="4.0" step="0.25" value="1.0" oninput="updateSliderValue('speed')">
+                <span class="slider-value" id="speedValue">1.0x</span>
+            </div>
+        </div>
+        
+        <div class="form-group">
+            <label>Tonalità (Pitch)</label>
+            <div class="slider-container">
+                <input type="range" id="pitch" min="-20" max="20" step="1" value="0" oninput="updateSliderValue('pitch')">
+                <span class="slider-value" id="pitchValue">0</span>
+            </div>
+        </div>
+        
+        <!-- Actions -->
+        <div class="actions">
+            <button class="btn-primary" onclick="generateTTS(true)">▶️ Preview Audio</button>
+            <button class="btn-primary" onclick="saveAsWAV()">💾 Salva con Nome...</button>
+            <button class="btn-secondary" onclick="generateTTS(false)">⬇️ Scarica WAV</button>
+            <button class="btn-secondary" onclick="toggleDebug()">🐛 Debug Log</button>
+        </div>
+         <button class="btn-secondary btn-small" onclick="stopCurrentAudio()">⏹️ Stop Audio</button>
+
+        <!-- History -->
+            <div id="history" class="history-container">
+                <div class="history-header" onclick="toggleHistory()">
+                    <span>📜 History</span>
+                    <span id="historyToggleIcon">▼</span>
+                </div>
+                <div id="historyBody" class="history-body" style="display:none;"></div>
+            </div>
+        </div>
+        
+        <!-- Tab: Upload Genesys -->
+        <div id="tab-upload" class="tab-content">
+            <div id="genesysStatus" class="genesys-status" id="genesysStatus"> ❌ Non autenticato </div>
+            
+            <div class="form-group">
+                <button id="btnLoginGenesys"  class="btn-success" onclick="loginGenesys()">🔐 Login Genesys Cloud</button>
+                <button  id="btnLogoutGenesys" class="btn-secondary" onclick="logoutGenesys()">🚪 Logout</button>
+            </div>
+
+<div id="genesysUploadSection"> 
+        <!-- Stato file audio da caricare -->
+        <div class="form-group">
+            <label>File audio per upload</label>
+            <div id="audioStatusBox" class="audio-status">
+                <div id="ttsGeneratedFlag" class="audio-status-text">
+                    Nessun file TTS generato o caricato
+                </div>
+                <div class="audio-status-actions">
+                    <button class="btn-secondary btn-small" onclick="playBlobAudio()">▶️ Ascolta file corrente</button>
+                    <button class="btn-secondary btn-small" onclick="stopCurrentAudio()">⏹️ Stop Audio</button>
+                    <button class="btn-secondary btn-small" onclick="clearCurrentAudio()">✖️ Rimuovi</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label for="localWav">Carica file WAV dal PC (se non usi il file TTS generato)</label>
+            <input type="file" id="localWav" accept="audio/wav" onchange="loadLocalWav(event)">
+        </div>
+            <button id="btnRecord"  class="btn-secondary btn-small" onclick="startRecording()">🎤 Registra</button>
+            <button id="btnStopRec" class="btn-secondary btn-small" onclick="stopRecording()">⏹️ Stop</button>
+        <div id="recordStatus" class="record-status">Nessuna registrazione in corso</div>
+
+
+
+                    <div class="form-group">
+                        <label>
+                            <input type="radio" name="promptMode" value="new" checked onchange="togglePromptMode()"> Crea nuovo prompt
+                        </label>
+                        <label style="margin-left: 16px;">
+                            <input type="radio" name="promptMode" value="existing" onchange="togglePromptMode()"> Sovrascrivi esistente
+                        </label>
+                    </div>
+                    
+                    <div id="newPromptSection">
+                        <div class="form-group">
+                            <label for="promptName">Nome Prompt</label>
+                            <input type="text" id="promptName" placeholder="es: Benvenuto_IVR">
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="promptDescription">Descrizione</label>
+                            <input type="text" id="promptDescription" placeholder="es: Prompt benvenuto per IVR principale">
+                        </div>
+                    </div>
+
+                    <div id="existingPromptSection" style="display: none;">
+                        <div class="form-group">
+                            <label for="promptSearch">Cerca prompt per nome/descrizione (obbligatorio)</label>
+                            <div style="display:flex; gap:8px;">
+                                <input type="text" id="promptSearch" placeholder="es: Benvenuti">
+                                <button class="btn-secondary btn-small" onclick="searchGenesysPromptByDesc()">🔍 Cerca</button>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label for="existingPrompt">Risultati ricerca</label>
+                            <select id="existingPrompt" onchange="loadPromptResources()">
+                                <option value="">-- Seleziona prompt --</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>Risorse disponibili per il prompt selezionato</label>
+                            <div id="promptResources" style="font-size:13px;"></div>
+                        </div>
+                    </div>
+                                
+                    <div class="form-group">
+                        <label for="ttsString">Testo usato per TTS, obbligatorio</label>
+                        <textarea id="ttsString" placeholder="Testo pulito senza tag SSML"></textarea>
+                    </div>
+
+                    <div class="row">
+                        <div class="form-group">
+                            <label for="promptLanguage">Lingua Prompt</label>
+                            <select id="promptLanguage">
+                                <option value="it-IT">🇮🇹 Italiano</option>
+                                <option value="en-US">🇺🇸 English (US)</option>
+                                <option value="en-GB">🇬🇧 English (UK)</option>
+                                <option value="es-ES">🇪🇸 Español</option>
+                                <option value="fr-FR">🇫🇷 Français</option>
+                                <option value="de-DE">🇩🇪 Deutsch</option>
+                            </select>
+                        </div>
+                    </div>
+                    
+                    <div class="actions">
+                        <button class="btn-primary" onclick="uploadToGenesys()">☁️ Upload WAV to Genesys</button>
+                    </div>
+                    
+            </div>            
+        </div> <!--fine upload section-->
+
+
+        <div id="debugLog" class="debug-log"></div>
+       <!-- <div id="debugLog" style="margin-top: 16px; padding: 12px; background: #f8f9fa; border-radius: 4px; font-family: monospace; font-size: 12px; max-height: 200px; overflow-y: auto; display: none;"></div>-->
+    </div>
+</body>
+</html>

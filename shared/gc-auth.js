@@ -267,9 +267,15 @@
         throw new Error(data.error_description || data.error || `Token exchange fallito (${res.status})`);
       }
 
-      setConfig({ clientId: pkce.clientId, region: pkce.region });
+      setConfig({ clientId: pkce.clientId, region: pkce.region, scope: pkce.scope });
       storeToken(data.access_token, data.expires_in, pkce.scope || '*');
-      return data.access_token;
+      return {
+        token: data.access_token,
+        expiresIn: data.expires_in,
+        scope: pkce.scope || '*',
+        clientId: pkce.clientId,
+        region: pkce.region
+      };
     }
 
     function notifyOpener(payload) {
@@ -320,14 +326,22 @@
         }
 
         try {
-          const token = await exchangeCode(code, returnedState);
+          const result = await exchangeCode(code, returnedState);
           if (isPopup) {
-            notifyOpener({ type: 'gc_oauth_result', appKey, token });
+            notifyOpener({
+              type: 'gc_oauth_result',
+              appKey,
+              token: result.token,
+              expiresIn: result.expiresIn,
+              scope: result.scope,
+              clientId: result.clientId,
+              region: result.region
+            });
             setTimeout(() => global.close(), 200);
-            return { handled: true, isPopup: true, token };
+            return { handled: true, isPopup: true, token: result.token };
           }
           cleanUrlParams();
-          return { handled: true, isPopup: false, token };
+          return { handled: true, isPopup: false, token: result.token };
         } catch (err) {
           if (isPopup) {
             notifyOpener({ type: 'gc_oauth_result', appKey, error: err.message });
@@ -364,6 +378,9 @@
       return new Promise((resolve, reject) => {
         const popupUrl = new URL(cfg.redirectUri);
         popupUrl.searchParams.set('gc_oauth_popup', '1');
+        if (cfg.clientId) popupUrl.searchParams.set('clientId', cfg.clientId);
+        if (cfg.region) popupUrl.searchParams.set('region', cfg.region);
+        if (cfg.scope) popupUrl.searchParams.set('scope', cfg.scope);
 
         const w = 520;
         const h = 660;
@@ -411,6 +428,15 @@
           if (payload.error) {
             finishError(payload.error);
           } else if (payload.token) {
+            // Salva il token anche nello storage del contesto corrente (fondamentale negli iframe cross-site con storage partitioning)
+            if (payload.clientId || payload.region || payload.scope) {
+              setConfig({
+                clientId: payload.clientId,
+                region: payload.region,
+                scope: payload.scope
+              });
+            }
+            storeToken(payload.token, payload.expiresIn, payload.scope);
             finishSuccess(payload.token);
           }
         }

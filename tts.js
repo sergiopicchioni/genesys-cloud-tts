@@ -1096,6 +1096,7 @@ function updateGenesysStatus(on) {
 async function searchGenesysPromptByDesc() {
     const token = getGenesysToken();
     if (!token) {
+        updateGenesysStatus(false);
         showStatus('❌ Effettua login Genesys', 'error');
         log(`Errore: non autenticato`);
         return;
@@ -1112,6 +1113,11 @@ async function searchGenesysPromptByDesc() {
     try {
         const url = `https://api.${GENESYS_REGION}/api/v2/architect/prompts?nameOrDescription=${encodeURIComponent(q)}`;
         const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+        if (res.status === 401) {
+            gcAuth.clearToken();
+            updateGenesysStatus(false);
+            throw new Error('Sessione scaduta (401). Effettua nuovamente il login.');
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
 
@@ -1150,7 +1156,11 @@ async function searchGenesysPromptByDesc() {
 async function loadPromptResources() {
   const token = getGenesysToken();
   const promptId = document.getElementById('existingPrompt').value;
-  if (!token || !promptId) return;
+  if (!token) {
+    updateGenesysStatus(false);
+    return;
+  }
+  if (!promptId) return;
 
   const langSel = document.getElementById('promptLanguage').value; // es: it-IT
   const listDiv = document.getElementById('promptResources');
@@ -1218,7 +1228,11 @@ async function loadPromptResources() {
 
 async function selectLanguageResource(promptId, lang) {
   const token = getGenesysToken();
-  if (!token) return;
+  if (!token) {
+    updateGenesysStatus(false);
+    showStatus('❌ Effettua login Genesys', 'error');
+    return;
+  }
 
   // 1. aggiorna il dropdown
   const langSelect = document.getElementById('promptLanguage');
@@ -1527,6 +1541,7 @@ async function refreshPromptAfterUpload(promptId, lang) {
 async function uploadToGenesys() {
   const token = getGenesysToken();
   if (!token) {
+    updateGenesysStatus(false);
     showStatus('❌ Effettua login Genesys', 'error');
     return;
   }

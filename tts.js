@@ -3,8 +3,18 @@
 // ========================= CONFIG =========================
 
 const GENESYS_CLIENT_ID = '3f58b8d4-f9e5-4107-a51b-84f8cc913af3';
-const GENESYS_REGION = 'mypurecloud.ie';
+const gcAuth = window.GCAuth.createClient({
+  appKey: 'tts',
+  defaultClientId: GENESYS_CLIENT_ID,
+  defaultRegion: 'mypurecloud.ie',
+  defaultScope: 'architect'
+});
+let GENESYS_REGION = gcAuth.getConfig().region;
 const GENESYS_REDIRECT_URI = window.location.origin + window.location.pathname;
+
+function getGenesysToken() {
+  return gcAuth.getToken();
+}
 
 let currentAudioBlob = null;        // WAV generato o caricato
 let lastPlainText = '';             // testo pulito usato per TTS → default ttsString
@@ -991,22 +1001,7 @@ function togglePromptMode() {
     document.getElementById('existingPromptSection').style.display = mode === 'existing' ? 'block' : 'none';
 }
 
-// ========================= GENESYS OAUTH (PKCE) =========================
-
-function generateCodeVerifier() {
-    const arr = new Uint8Array(32);
-    crypto.getRandomValues(arr);
-    return btoa(String.fromCharCode.apply(null, arr))
-        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
-}
-
-async function generateCodeChallenge(verifier) {
-    const enc = new TextEncoder();
-    const data = enc.encode(verifier);
-    const hash = await crypto.subtle.digest('SHA-256', data);
-    return btoa(String.fromCharCode.apply(null, new Uint8Array(hash)))
-        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
-}
+// ========================= GENESYS OAUTH (PKCE via GCAuth) =========================
 
 function isInIframe() {
     try {
@@ -1016,168 +1011,50 @@ function isInIframe() {
     }
 }
 
-function handleOAuthAuthSuccess() {
-    const token = localStorage.getItem('genesys_token');
-    const expiry = localStorage.getItem('genesys_token_expiry');
-    if (token && expiry && Date.now() < parseInt(expiry, 10)) {
-        updateGenesysStatus(true);
-        showStatus('✅ Autenticazione Genesys completata', 'success');
-    }
-}
-
-window.addEventListener('message', (event) => {
-    if (event.origin !== window.location.origin) return;
-    if (event.data?.type === 'genesys-oauth-success') {
-        handleOAuthAuthSuccess();
-    } else if (event.data?.type === 'genesys-oauth-error') {
-        showStatus(`❌ Errore autenticazione: ${event.data.message || 'Errore sconosciuto'}`, 'error');
-    }
-});
-
-window.addEventListener('storage', (event) => {
-    if (event.key === 'genesys_token' && event.newValue) {
-        handleOAuthAuthSuccess();
-    }
-});
-
-if ('BroadcastChannel' in window) {
-    const oauthChannel = new BroadcastChannel('genesys_oauth');
-    oauthChannel.onmessage = (event) => {
-        if (event.data?.type === 'genesys-oauth-success') {
-            handleOAuthAuthSuccess();
-        } else if (event.data?.type === 'genesys-oauth-error') {
-            showStatus(`❌ Errore autenticazione: ${event.data.message || 'Errore sconosciuto'}`, 'error');
-        }
-    };
-}
-
 async function loginGenesys() {
-    const verifier = generateCodeVerifier();
-    const challenge = await generateCodeChallenge(verifier);
-    localStorage.setItem('pkce_verifier', verifier);
-
-    const url = `https://login.${GENESYS_REGION}/oauth/authorize` +
-        `?response_type=code&client_id=${GENESYS_CLIENT_ID}` +
-        `&redirect_uri=${encodeURIComponent(GENESYS_REDIRECT_URI)}` +
-        `&code_challenge=${challenge}&code_challenge_method=S256&scope=architect`;
-
-    // Dentro un iframe (es. Genesys Cloud Client App), login.mypurecloud.* blocca l'iframe con CSP frame-ancestors 'none'
+    GENESYS_REGION = gcAuth.getConfig().region;
     if (isInIframe()) {
-        const popup = window.open(
-            url,
-            'genesys_oauth_popup',
-            'width=520,height=700,resizable=yes,scrollbars=yes'
-        );
-        if (!popup || popup.closed) {
-            showStatus('❌ Popup bloccato dal browser: consenti i popup per effettuare il login Genesys', 'error');
-            log('Popup OAuth bloccato dal browser');
-            return;
+        try {
+            showStatus('⏳ Completa il login Genesys nella finestra popup...', 'info');
+            await gcAuth.loginWithPopup();
+            updateGenesysStatus(true);
+            showStatus('✅ Autenticazione Genesys completata', 'success');
+        } catch (err) {
+            showStatus(`❌ Errore autenticazione: ${err.message}`, 'error');
+            log(`OAuth popup error: ${err.message}`);
         }
-        showStatus('⏳ Completa il login Genesys nella finestra popup...', 'info');
-        log('Aperto popup OAuth Genesys (esecuzione in iframe)');
         return;
     }
-
-    window.location.href = url;
-}
-
-function notifyOAuthOpenerAndClose(payload) {
-    try {
-        if (window.opener && !window.opener.closed) {
-            window.opener.postMessage(payload, window.location.origin);
-        }
-    } catch {}
-    try {
-        if ('BroadcastChannel' in window) {
-            const ch = new BroadcastChannel('genesys_oauth');
-            ch.postMessage(payload);
-            ch.close();
-        }
-    } catch {}
-
-    if (window.opener || window.name === 'genesys_oauth_popup') {
-        window.close();
-    }
+    await gcAuth.loginWithRedirect();
 }
 
 async function checkGenesysAuth() {
-  const params = new URLSearchParams(window.location.search);
-  const error = params.get('error');
-  const code = params.get('code');
-
-  if (error) {
-    const desc = params.get('error_description') || error;
-    showStatus(`❌ Errore autenticazione: ${desc}`, 'error');
-    if (window.opener || window.name === 'genesys_oauth_popup') {
-      notifyOAuthOpenerAndClose({ type: 'genesys-oauth-error', message: desc });
-      return;
+    const cb = await gcAuth.handleCallback();
+    if (cb.handled) {
+        if (cb.isPopup) return;
+        if (cb.error) {
+            showStatus(`❌ Errore autenticazione: ${cb.error}`, 'error');
+            updateGenesysStatus(false);
+            return;
+        }
+        if (cb.token) {
+            updateGenesysStatus(true);
+            showStatus('✅ Autenticazione Genesys completata', 'success');
+            return;
+        }
     }
-    window.history.replaceState({}, document.title, window.location.pathname);
-  }
 
-  if (code) {
-    const ok = await exchangeCodeForToken(code);
-    if (window.opener || window.name === 'genesys_oauth_popup') {
-      notifyOAuthOpenerAndClose(
-        ok
-          ? { type: 'genesys-oauth-success' }
-          : { type: 'genesys-oauth-error', message: 'Scambio token fallito' }
-      );
-      return;
-    }
-    window.history.replaceState({}, document.title, window.location.pathname);
-    return; // abbiamo appena fatto login, niente altro
-  }
-
-    const token = localStorage.getItem('genesys_token');
-    const expiry = localStorage.getItem('genesys_token_expiry');
-    if (token && expiry && Date.now() < parseInt(expiry, 10)) {
-      updateGenesysStatus(true);
-    } else {
-      localStorage.removeItem('genesys_token');
-      localStorage.removeItem('genesys_token_expiry');
-      updateGenesysStatus(false);
-    }
-}
-
-
-async function exchangeCodeForToken(code) {
-    const verifier = localStorage.getItem('pkce_verifier');
-    try {
-        const res = await fetch(`https://login.${GENESYS_REGION}/oauth/token`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({
-                grant_type: 'authorization_code',
-                code,
-                redirect_uri: GENESYS_REDIRECT_URI,
-                client_id: GENESYS_CLIENT_ID,
-                code_verifier: verifier
-            })
-        });
-        const data = await res.json();
-        if (!data.access_token) throw new Error('Token non ricevuto');
-        localStorage.setItem('genesys_token', data.access_token);
-        localStorage.setItem('genesys_token_expiry', Date.now() + ((data.expires_in || 86400) * 1000)); // ← EXPIRE
-        updateGenesysStatus(true);
-        showStatus('✅ Autenticazione Genesys completata', 'success');
-        return true;
-    } catch (e) {
-        showStatus(`❌ Errore autenticazione: ${e.message}`, 'error');
-        return false;
-    }
+    GENESYS_REGION = gcAuth.getConfig().region;
+    updateGenesysStatus(gcAuth.isAuthenticated());
 }
 
 // logoutGenesys()
 function logoutGenesys() {
-  localStorage.removeItem('genesys_token');
-  localStorage.removeItem('pkce_verifier');        // ← AGGIUNGERE
-  localStorage.removeItem('genesys_prompt_search'); // ← bonus: pulisce cache
+  gcAuth.clearToken();
+  localStorage.removeItem('genesys_prompt_search');
   updateGenesysStatus(false);
   showStatus('✅ Logout Genesys completato', 'success');
   log('Logout Genesys');
-  // Opzionale: redirect alla pagina pulita
-  // setTimeout(() => window.location.href = window.location.pathname, 1000);
 }
 
 
@@ -1207,7 +1084,7 @@ function updateGenesysStatus(on) {
 
 // ricerca prompt per nameOrDescription (usa direttamente mediaUri/resources)
 async function searchGenesysPromptByDesc() {
-    const token = localStorage.getItem('genesys_token');
+    const token = getGenesysToken();
     if (!token) {
         showStatus('❌ Effettua login Genesys', 'error');
         log(`Errore: non autenticato`);
@@ -1261,7 +1138,7 @@ async function searchGenesysPromptByDesc() {
 
 // mostra resources del prompt selezionato usando entities.resources (hai mediaUri, duration, uploadUri,…)
 async function loadPromptResources() {
-  const token = localStorage.getItem('genesys_token');
+  const token = getGenesysToken();
   const promptId = document.getElementById('existingPrompt').value;
   if (!token || !promptId) return;
 
@@ -1330,7 +1207,7 @@ async function loadPromptResources() {
 }
 
 async function selectLanguageResource(promptId, lang) {
-  const token = localStorage.getItem('genesys_token');
+  const token = getGenesysToken();
   if (!token) return;
 
   // 1. aggiorna il dropdown
@@ -1638,7 +1515,7 @@ async function refreshPromptAfterUpload(promptId, lang) {
 
 
 async function uploadToGenesys() {
-  const token = localStorage.getItem('genesys_token');
+  const token = getGenesysToken();
   if (!token) {
     showStatus('❌ Effettua login Genesys', 'error');
     return;

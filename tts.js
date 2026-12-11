@@ -1008,6 +1008,49 @@ async function generateCodeChallenge(verifier) {
         .replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
 }
 
+function isInIframe() {
+    try {
+        return window.self !== window.top;
+    } catch {
+        return true;
+    }
+}
+
+function handleOAuthAuthSuccess() {
+    const token = localStorage.getItem('genesys_token');
+    const expiry = localStorage.getItem('genesys_token_expiry');
+    if (token && expiry && Date.now() < parseInt(expiry, 10)) {
+        updateGenesysStatus(true);
+        showStatus('✅ Autenticazione Genesys completata', 'success');
+    }
+}
+
+window.addEventListener('message', (event) => {
+    if (event.origin !== window.location.origin) return;
+    if (event.data?.type === 'genesys-oauth-success') {
+        handleOAuthAuthSuccess();
+    } else if (event.data?.type === 'genesys-oauth-error') {
+        showStatus(`❌ Errore autenticazione: ${event.data.message || 'Errore sconosciuto'}`, 'error');
+    }
+});
+
+window.addEventListener('storage', (event) => {
+    if (event.key === 'genesys_token' && event.newValue) {
+        handleOAuthAuthSuccess();
+    }
+});
+
+if ('BroadcastChannel' in window) {
+    const oauthChannel = new BroadcastChannel('genesys_oauth');
+    oauthChannel.onmessage = (event) => {
+        if (event.data?.type === 'genesys-oauth-success') {
+            handleOAuthAuthSuccess();
+        } else if (event.data?.type === 'genesys-oauth-error') {
+            showStatus(`❌ Errore autenticazione: ${event.data.message || 'Errore sconosciuto'}`, 'error');
+        }
+    };
+}
+
 async function loginGenesys() {
     const verifier = generateCodeVerifier();
     const challenge = await generateCodeChallenge(verifier);
@@ -1017,15 +1060,71 @@ async function loginGenesys() {
         `?response_type=code&client_id=${GENESYS_CLIENT_ID}` +
         `&redirect_uri=${encodeURIComponent(GENESYS_REDIRECT_URI)}` +
         `&code_challenge=${challenge}&code_challenge_method=S256&scope=architect`;
+
+    // Dentro un iframe (es. Genesys Cloud Client App), login.mypurecloud.* blocca l'iframe con CSP frame-ancestors 'none'
+    if (isInIframe()) {
+        const popup = window.open(
+            url,
+            'genesys_oauth_popup',
+            'width=520,height=700,resizable=yes,scrollbars=yes'
+        );
+        if (!popup || popup.closed) {
+            showStatus('❌ Popup bloccato dal browser: consenti i popup per effettuare il login Genesys', 'error');
+            log('Popup OAuth bloccato dal browser');
+            return;
+        }
+        showStatus('⏳ Completa il login Genesys nella finestra popup...', 'info');
+        log('Aperto popup OAuth Genesys (esecuzione in iframe)');
+        return;
+    }
+
     window.location.href = url;
+}
+
+function notifyOAuthOpenerAndClose(payload) {
+    try {
+        if (window.opener && !window.opener.closed) {
+            window.opener.postMessage(payload, window.location.origin);
+        }
+    } catch {}
+    try {
+        if ('BroadcastChannel' in window) {
+            const ch = new BroadcastChannel('genesys_oauth');
+            ch.postMessage(payload);
+            ch.close();
+        }
+    } catch {}
+
+    if (window.opener || window.name === 'genesys_oauth_popup') {
+        window.close();
+    }
 }
 
 async function checkGenesysAuth() {
   const params = new URLSearchParams(window.location.search);
+  const error = params.get('error');
   const code = params.get('code');
 
+  if (error) {
+    const desc = params.get('error_description') || error;
+    showStatus(`❌ Errore autenticazione: ${desc}`, 'error');
+    if (window.opener || window.name === 'genesys_oauth_popup') {
+      notifyOAuthOpenerAndClose({ type: 'genesys-oauth-error', message: desc });
+      return;
+    }
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+
   if (code) {
-    await exchangeCodeForToken(code);
+    const ok = await exchangeCodeForToken(code);
+    if (window.opener || window.name === 'genesys_oauth_popup') {
+      notifyOAuthOpenerAndClose(
+        ok
+          ? { type: 'genesys-oauth-success' }
+          : { type: 'genesys-oauth-error', message: 'Scambio token fallito' }
+      );
+      return;
+    }
     window.history.replaceState({}, document.title, window.location.pathname);
     return; // abbiamo appena fatto login, niente altro
   }
@@ -1062,8 +1161,10 @@ async function exchangeCodeForToken(code) {
         localStorage.setItem('genesys_token_expiry', Date.now() + ((data.expires_in || 86400) * 1000)); // ← EXPIRE
         updateGenesysStatus(true);
         showStatus('✅ Autenticazione Genesys completata', 'success');
+        return true;
     } catch (e) {
         showStatus(`❌ Errore autenticazione: ${e.message}`, 'error');
+        return false;
     }
 }
 

@@ -1045,7 +1045,17 @@ async function checkGenesysAuth() {
     }
 
     GENESYS_REGION = gcAuth.getConfig().region;
-    updateGenesysStatus(gcAuth.isAuthenticated());
+    if (gcAuth.isAuthenticated()) {
+        updateGenesysStatus(true);
+        return;
+    }
+    const auto = await gcAuth.autoLoginIfIframe();
+    if (auto.token) {
+        updateGenesysStatus(true);
+        showStatus('✅ Autenticazione Genesys completata', 'success');
+        return;
+    }
+    updateGenesysStatus(false);
 }
 
 // logoutGenesys()
